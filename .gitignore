@@ -1,0 +1,44 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv
+.env
+
+# Docker volumes
+volumes/
+
+# OS files
+.DS_Store
+
+# Runtime data
+data/
+
+# Local-only design, evaluation, and maintenance materials
+docs/
+eval/
+scripts/
+
+# Eval reports (large, regenerated)
+eval/reports/
+
+# IDE / tool config
+.idea/
+.cursor/
+.omx/
+.superpowers/
+.jbeval/
+
+# Frontend dependencies
+node_modules/
+frontend/node_modules/
+
+# BM25 backups
+*.bak-*
