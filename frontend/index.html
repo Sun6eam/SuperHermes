@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>SuperHermes</title>
+    <link rel="icon" href="logo-horse.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/github.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+
+<body>
+    <div id="app" class="app-shell">
+        <header v-if="isAuthenticated" class="top-nav" aria-label="主导航">
+            <button class="brand-lockup" @click="handleNewChat" title="回到新对话">
+                <img class="brand-mark brand-mark-sm" src="logo-horse.svg" alt="" width="34" height="34" aria-hidden="true">
+                <span class="brand-name">SuperHermes</span>
+            </button>
+
+            <nav class="nav-actions" aria-label="对话操作">
+                <button @click="handleNewChat" :class="['nav-pill', { active: activeView === 'chat' && !showHistoryPanel }]">
+                    <i class="fas fa-plus"></i>
+                    <span>新对话</span>
+                </button>
+                <button @click="handleHistory" :class="['nav-pill', { active: showHistoryPanel }]">
+                    <i class="fas fa-clock-rotate-left"></i>
+                    <span>历史</span>
+                </button>
+                <button v-if="isAdmin" @click="handleKnowledge" :class="['nav-pill', { active: activeView === 'knowledge' }]">
+                    <i class="fas fa-database"></i>
+                    <span>知识库</span>
+                </button>
+            </nav>
+
+            <div class="user-cluster">
+                <div class="user-chip" :title="currentUser.username">
+                    <span class="user-avatar">{{ userInitial }}</span>
+                    <span class="user-meta">
+                        <strong>{{ currentUser.username }}</strong>
+                        <small>{{ currentUser.role }}</small>
+                    </span>
+                </div>
+                <button class="icon-btn" @click="handleLogout" title="退出登录" aria-label="退出登录">
+                    <i class="fas fa-right-from-bracket"></i>
+                </button>
+            </div>
+        </header>
+
+        <main class="workspace">
+            <input
+                v-if="isAuthenticated && isAdmin"
+                type="file"
+                ref="globalFileInput"
+                @change="handleFileSelect"
+                accept=".pdf,.doc,.docx,.xls,.xlsx"
+                multiple
+                hidden
+            >
+            <section v-if="!isAuthenticated" class="auth-view">
+                <div class="auth-panel">
+                    <img class="brand-mark brand-mark-lg" src="logo-horse.svg" alt="" width="82" height="82" aria-hidden="true">
+                    <p class="eyebrow">Ink Intelligence</p>
+                    <h1>{{ authMode === 'login' ? '进入 SuperHermes' : '创建 SuperHermes 账号' }}</h1>
+                    <p class="auth-copy">登录后可以使用对话、历史记录与知识库检索。</p>
+
+                    <div class="auth-form">
+                        <input v-model="authForm.username" type="text" autocomplete="username" placeholder="用户名">
+                        <input v-model="authForm.password" type="password" autocomplete="current-password" placeholder="密码">
+                        <select v-if="authMode === 'register'" v-model="authForm.role">
+                            <option value="user">普通用户</option>
+                            <option value="admin">管理员</option>
+                        </select>
+                        <input v-if="authMode === 'register' && authForm.role === 'admin'" v-model="authForm.admin_code"
+                            type="password" placeholder="管理员邀请码">
+                        <button class="primary-action" :disabled="authLoading" @click="handleAuthSubmit">
+                            {{ authLoading ? '提交中...' : (authMode === 'login' ? '登录' : '注册') }}
+                        </button>
+                        <button class="text-action" @click="toggleAuthMode">
+                            {{ authMode === 'login' ? '没有账号？去注册' : '已有账号？去登录' }}
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <section v-show="isAuthenticated && activeView === 'chat'" class="chat-view">
+                <div class="chat-scroll" ref="chatContainer">
+                    <div v-if="messages.length === 0" class="welcome-screen">
+                        <img class="brand-mark brand-mark-hero" src="logo-horse.svg" alt="" width="112" height="112" aria-hidden="true">
+                        <p class="eyebrow">SuperHermes Online</p>
+                        <h1>有什么想问 SuperHermes？</h1>
+                        <p>可以检索知识库、分析文档、解释代码，或继续一段已有对话。</p>
+                        <div class="prompt-grid">
+                            <button @click="usePrompt('解释这个知识库里的核心结论')">解释这个知识库里的核心结论</button>
+                            <button @click="usePrompt('帮我整理一份技术方案')">帮我整理一份技术方案</button>
+                            <button @click="usePrompt('分析 RAG 检索为什么不准')">分析 RAG 检索为什么不准</button>
+                        </div>
+                    </div>
+
+                    <div v-for="(msg, index) in messages" :key="msg.id || index" :class="['message', msg.isUser ? 'user-message' : 'bot-message']">
+                        <div v-if="msg.isUser" class="message-content user-content">
+                            <div v-text="msg.text"></div>
+                            <div v-if="msg.contextFiles && msg.contextFiles.length" class="message-attachments">
+                                <span v-for="filename in msg.contextFiles" :key="filename">
+                                    <i class="fas fa-file-lines"></i>
+                                    {{ filename }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div v-else-if="msg.isThinking && !msg.text" class="message-content thinking-content">
+                            <div class="thinking-head">
+                                <span class="ink-loader" aria-hidden="true"></span>
+                                <span>{{ currentThinkingLabel(msg) }}</span>
+                            </div>
+                            <div v-if="msg.ragSteps && msg.ragSteps.length" class="thinking-timeline">
+                                <div v-for="(step, sIdx) in msg.ragSteps" :key="sIdx" class="thinking-line">
+                                    <span class="trace-dot">{{ step.icon || '' }}</span>
+                                    <span class="trace-label">{{ step.label }}</span>
+                                    <small v-if="step.detail">{{ step.detail }}</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div v-else class="message-content bot-content" v-html="msg.html"></div>
+
+                        <div v-if="!msg.isUser && !msg.isThinking" class="bot-message-actions" aria-label="消息操作">
+                            <button
+                                type="button"
+                                class="msg-action-btn"
+                                :disabled="!msg.text"
+                                title="复制"
+                                aria-label="复制回复"
+                                @click="copyBotMessage(msg)"
+                            >
+                                <i class="fas fa-copy"></i>
+                            </button>
+                            <button
+                                v-if="canRegenerateAssistant(index)"
+                                type="button"
+                                class="msg-action-btn"
+                                :disabled="isLoading"
+                                title="重新生成"
+                                aria-label="重新生成回复"
+                                @click="regenerateAssistantAt(index)"
+                            >
+                                <i class="fas fa-arrows-rotate"></i>
+                            </button>
+                        </div>
+
+                        <details v-if="!msg.isUser && msg.ragTrace" class="reasoning-details">
+                            <summary>
+                                <span>检索过程</span>
+                                <small>{{ traceSummary(msg.ragTrace) }}</small>
+                            </summary>
+                            <div class="reasoning-content">
+                                <div class="trace-grid">
+                                    <div class="trace-line">工具：{{ msg.ragTrace.tool_used ? msg.ragTrace.tool_name : '未使用' }}</div>
+                                    <div v-if="msg.ragTrace.retrieval_stage" class="trace-line">检索阶段：{{ msg.ragTrace.retrieval_stage }}</div>
+                                    <div v-if="msg.ragTrace.grade_score" class="trace-line">相关性评分：{{ msg.ragTrace.grade_score }}</div>
+                                    <div v-if="msg.ragTrace.grade_route" class="trace-line">评分决策：{{ msg.ragTrace.grade_route }}</div>
+                                    <div v-if="msg.ragTrace.rewrite_strategy" class="trace-line">重写策略：{{ msg.ragTrace.rewrite_strategy }}</div>
+                                    <div v-if="msg.ragTrace.retrieval_mode" class="trace-line">检索模式：{{ msg.ragTrace.retrieval_mode }}</div>
+                                    <div v-if="msg.ragTrace.rerank_enabled !== null && msg.ragTrace.rerank_enabled !== undefined" class="trace-line">
+                                        Rerank：{{ msg.ragTrace.rerank_applied ? '已执行' : (msg.ragTrace.rerank_enabled ? '已配置' : '未配置') }}
+                                    </div>
+                                    <div v-if="msg.ragTrace.auto_merge_enabled !== null && msg.ragTrace.auto_merge_enabled !== undefined" class="trace-line">
+                                        Auto-merging：{{ msg.ragTrace.auto_merge_applied ? '已应用' : (msg.ragTrace.auto_merge_enabled ? '已启用' : '未启用') }}
+                                    </div>
+                                </div>
+
+                                <div v-if="msg.ragTrace.rewrite_query" class="trace-block">
+                                    <strong>重写查询</strong>
+                                    <p>{{ msg.ragTrace.rewrite_query }}</p>
+                                </div>
+                                <div v-if="msg.ragTrace.expanded_query" class="trace-block">
+                                    <strong>扩展查询</strong>
+                                    <p>{{ msg.ragTrace.expanded_query }}</p>
+                                </div>
+                                <div v-if="msg.ragTrace.hypothetical_doc" class="trace-block">
+                                    <strong>HyDE 文档</strong>
+                                    <p>{{ msg.ragTrace.hypothetical_doc }}</p>
+                                </div>
+
+                                <div v-if="traceChunks(msg.ragTrace).length" class="sources">
+                                    <strong>来源片段</strong>
+                                    <div v-for="(chunk, cIdx) in traceChunks(msg.ragTrace)" :key="cIdx" class="source-item">
+                                        <div class="source-title-line">
+                                            <span>{{ chunk.filename || '未知文档' }}</span>
+                                            <small v-if="chunk.page_number">第 {{ chunk.page_number }} 页</small>
+                                            <small v-if="chunk.rrf_rank">#{{ chunk.rrf_rank }}</small>
+                                            <small v-if="chunk.rerank_score !== null && chunk.rerank_score !== undefined">
+                                                rerank {{ Number(chunk.rerank_score).toFixed(4) }}
+                                            </small>
+                                        </div>
+                                        <p v-if="chunk.text">{{ chunk.text }}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+            </section>
+
+            <section v-if="isAuthenticated && activeView === 'knowledge'" class="knowledge-view">
+                <div class="panel-shell">
+                    <div class="panel-heading">
+                        <p class="eyebrow">Admin Workbench</p>
+                        <h1>知识库</h1>
+                        <p>上传文档后，SuperHermes 会切分、向量化并写入检索库。</p>
+                    </div>
+
+                    <div class="upload-zone">
+                        <input type="file" ref="fileInput" @change="handleFileSelect" accept=".pdf,.doc,.docx,.xls,.xlsx" multiple hidden>
+                        <div class="upload-actions">
+                            <button type="button" class="ghost-action upload-trigger" @click="triggerUploadPicker">
+                                <i class="fas fa-file-arrow-up"></i>
+                                &#36873;&#25321;&#25991;&#20214;
+                            </button>
+                            <button
+                                type="button"
+                                :class="['ghost-action', 'upload-trigger', { ready: selectedFiles.length && !isUploading }]"
+                                :disabled="!selectedFiles.length || isUploading"
+                                @click="uploadDocument"
+                            >
+                                <i class="fas fa-cloud-arrow-up"></i>
+                                {{ isUploading ? '\u4e0a\u4f20\u4e2d...' : '\u4e0a\u4f20\u6587\u6863' }}
+                            </button>
+                        </div>
+                        <span class="upload-hint">&#25903;&#25345;&#25972;&#39029;&#25302;&#25341;&#19978;&#20256;&#65292;&#26368;&#22810; {{ maxUploadFiles }} &#20010;&#25991;&#20214;</span>
+                        <div class="selected-files" v-if="selectedFiles.length">
+                            <div v-for="(file, index) in selectedFiles" :key="`${file.name}-${file.size}-${file.lastModified || index}`" class="selected-file">
+                                <span>{{ file.name }}</span>
+                                <button class="icon-btn subtle" type="button" :disabled="isUploading" @click="removeSelectedFile(index)" title="&#31227;&#38500;&#25991;&#20214;" aria-label="&#31227;&#38500;&#25991;&#20214;">
+                                    <i class="fas fa-xmark"></i>
+                                </button>
+                            </div>
+                            <button class="primary-action small" :disabled="isUploading" @click="uploadDocument">
+                                {{ isUploading ? '上传中...' : `开始上传（${selectedFiles.length}）` }}
+                            </button>
+                        </div>
+                        <p v-if="uploadProgress" class="upload-progress">{{ uploadProgress }}</p>
+                    </div>
+
+                    <div class="documents-toolbar">
+                        <h2>已上传文档</h2>
+                        <button class="ghost-action small" @click="loadDocuments">
+                            <i class="fas fa-rotate"></i>
+                            刷新
+                        </button>
+                    </div>
+
+                    <div v-if="documentsLoading" class="empty-state">加载中...</div>
+                    <div v-else-if="documents.length === 0" class="empty-state">暂无文档</div>
+                    <div v-else class="documents-list">
+                        <div v-for="doc in documents" :key="doc.filename" class="document-row">
+                            <div class="document-type"><i :class="getFileIcon(doc.file_type)"></i></div>
+                            <div class="document-main">
+                                <strong>{{ doc.filename }}</strong>
+                                <small>{{ doc.file_type }} · {{ doc.chunk_count }} 个文本片段</small>
+                            </div>
+                            <button class="danger-action" @click="deleteDocument(doc.filename)" title="删除文档" aria-label="删除文档">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <div v-if="canAcceptKnowledgeUpload" :class="['page-drop-overlay', { active: isPageDragActive }]">
+            <div class="page-drop-overlay-card">
+                <i class="fas fa-cloud-arrow-up"></i>
+                <strong>&#25302;&#25341;&#25991;&#20214;&#21040;&#36825;&#37324;&#19978;&#20256;</strong>
+                <span>&#25903;&#25345; PDF&#12289;Word&#12289;Excel&#65292;&#26368;&#22810; {{ maxUploadFiles }} &#20010;</span>
+            </div>
+        </div>
+
+        <div v-if="isAuthenticated && activeView === 'chat'" class="composer-dock">
+            <div v-if="showUploadStatusBar" class="composer-upload-tray upload-status-bar" role="status" aria-live="polite">
+                <div class="upload-status-copy">
+                    <strong>{{ composerUploadTitle }}</strong>
+                    <small v-if="selectedFiles.length || pendingContextFiles.length">上限 {{ maxUploadFiles }} 个</small>
+                </div>
+                <div v-if="isUploading || selectedFiles.length" class="upload-status-track" aria-hidden="true">
+                    <span class="upload-status-fill" :style="{ width: `${uploadProgressPercent}%` }"></span>
+                </div>
+                <div v-if="pendingContextFiles.length" class="context-file-list" aria-label="待用于本轮对话的文件">
+                    <button
+                        v-for="(file, index) in pendingContextFiles"
+                        :key="file.filename"
+                        type="button"
+                        class="context-file-chip"
+                        :disabled="isLoading"
+                        @click="removePendingContextFile(index)"
+                        title="移除该上下文文件"
+                    >
+                        <i class="fas fa-file-lines"></i>
+                        <span>{{ file.filename }}</span>
+                        <i class="fas fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="composer">
+                <button
+                    class="composer-icon upload-trigger"
+                    type="button"
+                    @click="triggerUploadPicker"
+                    title="上传文件"
+                    aria-label="上传文件"
+                >
+                    <i class="fas fa-paperclip"></i>
+                </button>
+                <textarea v-model="userInput" ref="textarea" rows="1" placeholder="输入你的问题...  Shift + Enter 换行"
+                    @keydown="handleKeyDown" @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd"
+                    @input="autoResize"></textarea>
+                <button v-if="isLoading" class="send-button stop-button" @click="handleStop" title="终止回答" aria-label="终止回答">
+                    <i class="fas fa-stop"></i>
+                </button>
+                <button v-else class="send-button" :disabled="!userInput.trim()" @click="handleSend" title="发送" aria-label="发送">
+                    <i class="fas fa-arrow-up"></i>
+                </button>
+            </div>
+            <p class="composer-note">AI 生成的内容可能包含错误，请仔细甄别。</p>
+        </div>
+
+        <div v-if="isAuthenticated && showHistoryPanel" class="panel-backdrop" @click.self="showHistoryPanel = false">
+            <section class="history-panel" aria-label="历史会话">
+                <div class="panel-heading compact">
+                    <div>
+                        <p class="eyebrow">Conversations</p>
+                        <h2>历史会话</h2>
+                    </div>
+                    <button class="icon-btn" @click="showHistoryPanel = false" title="关闭历史" aria-label="关闭历史">
+                        <i class="fas fa-xmark"></i>
+                    </button>
+                </div>
+                <div v-if="sessions.length === 0" class="empty-state">暂无历史记录</div>
+                <div v-else class="history-list">
+                    <div v-for="session in sessions" :key="session.session_id" :class="['history-item', { active: session.session_id === sessionId }]">
+                        <div class="history-main">
+                            <button
+                                v-if="historyEditSessionId !== session.session_id"
+                                type="button"
+                                class="history-title-hit"
+                                @click.stop="startHistoryRename(session)"
+                                title="点击修改标题"
+                            >
+                                <strong>{{ session.title || session.session_id }}</strong>
+                            </button>
+                            <div v-else class="history-title-input-wrap" @click.stop>
+                                <span class="history-title-sizer" aria-hidden="true">{{ historyEditSizerText }}</span>
+                                <input
+                                    v-model="historyEditDraft"
+                                    type="text"
+                                    class="history-title-input"
+                                    size="1"
+                                    autocomplete="off"
+                                    :aria-label="'编辑会话标题 ' + session.session_id"
+                                    @keydown="onHistoryTitleKeydown($event, session)"
+                                    @blur="scheduleCommitHistoryRename(session)"
+                                />
+                            </div>
+                            <button type="button" class="history-meta-hit" @click="loadSession(session.session_id)">
+                                <small>
+                                    {{ session.message_count }} 条消息 · {{ new Date(session.updated_at).toLocaleString() }}
+                                    <template v-if="session.title"> · {{ session.session_id }}</template>
+                                </small>
+                            </button>
+                        </div>
+                        <button class="ghost-action small history-rename" @click.stop="startHistoryRename(session)" title="重命名" aria-label="重命名会话">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button class="danger-action" @click.stop="deleteSession(session.session_id)" title="删除会话" aria-label="删除会话">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script src="src/api.js"></script>
+    <script src="src/messages.js"></script>
+    <script src="script.js"></script>
+</body>
+
+</html>
